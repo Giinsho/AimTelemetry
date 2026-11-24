@@ -1,0 +1,71 @@
+<Window x:Class="AimTelemetry.Desktop.FullscreenHeatmapWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:scottplot="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
+        Title="Fullscreen Heatmap Visualization"
+        WindowStyle="None"
+        WindowState="Maximized"
+        ResizeMode="NoResize"
+        Background="#0A0D12"
+        Foreground="#E6EDF3"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid>
+        <!-- Full-bleed Heatmap Plot -->
+        <scottplot:WpfPlot x:Name="FullHeatmapPlot" Margin="0"/>
+
+        <!-- Floating Translucent HUD Overlay -->
+        <Border HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Margin="18"
+                Padding="14,10"
+                Background="#CC161B22"
+                BorderBrush="#58A6FF"
+                BorderThickness="1"
+                CornerRadius="8">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Margin="0,0,18,0">
+                    <TextBlock x:Name="TitleText" Text="Session Heatmap" FontSize="15" FontWeight="Bold" Foreground="#E6EDF3"/>
+                    <TextBlock x:Name="SubtitleText" Text="Native Resolution" FontSize="11" Foreground="#8B949E"/>
+                </StackPanel>
+
+                <Button x:Name="NativeModeBtn"
+                        Content="Native Fullscreen"
+                        Background="#21262D"
+                        Foreground="#E6EDF3"
+                        BorderBrush="#30363D"
+                        Padding="10,5"
+                        Margin="0,0,6,0"
+                        Cursor="Hand"
+                        Click="NativeModeBtn_Click"/>
+
+                <Button x:Name="Norm16x9ModeBtn"
+                        Content="16:9 (1920×1080)"
+                        Background="#21262D"
+                        Foreground="#E6EDF3"
+                        BorderBrush="#30363D"
+                        Padding="10,5"
+                        Margin="0,0,12,0"
+                        Cursor="Hand"
+                        Click="Norm16x9ModeBtn_Click"/>
+
+                <CheckBox x:Name="CrosshairCheck"
+                          Content="Crosshair"
+                          Foreground="#E6EDF3"
+                          IsChecked="True"
+                          VerticalAlignment="Center"
+                          Margin="0,0,14,0"
+                          Checked="CrosshairCheck_Changed"
+                          Unchecked="CrosshairCheck_Changed"/>
+
+                <Button Content="✕ Close (Esc)"
+                        Background="#DA3633"
+                        Foreground="#FFFFFF"
+                        BorderBrush="#F85149"
+                        FontWeight="SemiBold"
+                        Padding="12,5"
+                        Cursor="Hand"
+                        Click="CloseBtn_Click"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

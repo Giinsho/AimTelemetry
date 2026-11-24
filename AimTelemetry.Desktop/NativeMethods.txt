@@ -1,0 +1,9 @@
+RegisterRawInputDevices
+GetRawInputData
+RAWINPUT
+RAWINPUTHEADER
+GetForegroundWindow
+GetClientRect
+ClientToScreen
+GetCursorPos
+GetWindowThreadProcessId

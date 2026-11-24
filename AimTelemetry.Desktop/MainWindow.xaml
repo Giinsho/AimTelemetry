@@ -1,0 +1,219 @@
+﻿<Window x:Class="AimTelemetry.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:scottplot="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
+        Title="Aim &amp; Input Telemetry Suite (.NET 10)"
+        Height="820"
+        Width="1360"
+        Background="#0F1117"
+        Foreground="#E6EDF3"
+        WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#21262D"/>
+            <Setter Property="Foreground" Value="#E6EDF3"/>
+            <Setter Property="BorderBrush" Value="#30363D"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Top Control & Live Telemetry Bar -->
+        <Border Grid.Row="0" Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="StatusDot" Width="12" Height="12" Fill="#6E7681" Margin="0,0,10,0"/>
+                    <StackPanel>
+                        <TextBlock Text="AIM TELEMETRY SUITE" FontSize="15" FontWeight="Bold" Foreground="#58A6FF"/>
+                        <TextBlock x:Name="LiveStatusText" Text="Idle — Win32 Raw Input Ready (RIDEV_INPUTSINK)" FontSize="11" Foreground="#8B949E"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Border Background="#0D1117" CornerRadius="6" Padding="12,6" Margin="6,0">
+                        <StackPanel>
+                            <TextBlock Text="ACTIVE WINDOW" FontSize="9" Foreground="#8B949E"/>
+                            <TextBlock x:Name="ActiveAppText" Text="—" FontSize="13" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#0D1117" CornerRadius="6" Padding="12,6" Margin="6,0">
+                        <StackPanel>
+                            <TextBlock Text="EVENTS CAPTURED" FontSize="9" Foreground="#8B949E"/>
+                            <TextBlock x:Name="LiveEventsText" Text="0" FontSize="13" FontWeight="SemiBold" Foreground="#3FB950"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#0D1117" CornerRadius="6" Padding="12,6" Margin="6,0">
+                        <StackPanel>
+                            <TextBlock Text="CLICKS" FontSize="9" Foreground="#8B949E"/>
+                            <TextBlock x:Name="LiveClicksText" Text="0" FontSize="13" FontWeight="SemiBold" Foreground="#D29922"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#0D1117" CornerRadius="6" Padding="12,6" Margin="6,0">
+                        <StackPanel>
+                            <TextBlock Text="TRACKING MODE" FontSize="9" Foreground="#8B949E"/>
+                            <TextBlock x:Name="TrackingModeText" Text="2D CURSOR" FontSize="12" FontWeight="Bold" Foreground="#58A6FF"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="RecordButton" Content="● Start Recording" Background="#238636" BorderBrush="#2EA043" Margin="0,0,8,0" Click="RecordButton_Click"/>
+                    <Button x:Name="DemoButton" Content="+ Sample Session" Margin="0,0,8,0" Click="DemoButton_Click"/>
+                    <Button x:Name="SyncButton" Content="☁ Sync Selected" Background="#1F6FEB" BorderBrush="#388BFD" Click="SyncButton_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main Workspace: Sessions List + Charts -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="310"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Sidebar: Local SQLite Sessions -->
+            <Border Grid.Column="0" Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="8" Padding="10">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="LOCAL SESSIONS (sessions.db)" FontSize="11" FontWeight="Bold" Foreground="#8B949E" Margin="2,0,0,8"/>
+
+                    <ListBox x:Name="SessionsList"
+                             Background="#0D1117"
+                             Foreground="#E6EDF3"
+                             BorderBrush="#30363D"
+                             SelectionChanged="SessionsList_SelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Padding="6" BorderBrush="#21262D" BorderThickness="0,0,0,1">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <TextBlock Text="{Binding AppName}" FontWeight="Bold" FontSize="13" Foreground="#E6EDF3"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding SyncStatus}" FontSize="10" Foreground="#58A6FF" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                        <TextBlock FontSize="11" Foreground="#8B949E" Margin="0,2,0,0">
+                                            <Run Text="Clicks: "/>
+                                            <Run Text="{Binding TotalClicks}" Foreground="#E6EDF3"/>
+                                            <Run Text="  |  "/>
+                                            <Run Text="{Binding ResolutionW}" Foreground="#E6EDF3"/>
+                                            <Run Text="×"/>
+                                            <Run Text="{Binding ResolutionH}" Foreground="#E6EDF3"/>
+                                        </TextBlock>
+                                        <TextBlock FontSize="10" Foreground="#6E7681">
+                                            <Run Text="{Binding StartedAt, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}"/>
+                                            <Run Text="  |  Flick: "/>
+                                            <Run Text="{Binding AvgFlickSpeed, StringFormat={}{0:F0} px/s}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!-- Right Area: Visual Dashboard Tabs -->
+            <TabControl Grid.Column="2" Background="#161B22" BorderBrush="#30363D">
+                <TabItem Header="Session Analytics (Heatmap &amp; Flicks)">
+                    <Grid Margin="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="1.3*"/>
+                            <RowDefinition Height="10"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Projection & Fullscreen Controls -->
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Map Scale:" VerticalAlignment="Center" Foreground="#8B949E" Margin="0,0,8,0"/>
+                                <ComboBox x:Name="ProjectionModeCombo" Width="220" SelectedIndex="0" SelectionChanged="ProjectionModeCombo_SelectionChanged">
+                                    <ComboBoxItem Content="Native Monitor Resolution (Full)"/>
+                                    <ComboBoxItem Content="16:9 Normalized (1920×1080)"/>
+                                </ComboBox>
+                                <TextBlock Text="FPS Delta Scale:" VerticalAlignment="Center" Foreground="#8B949E" Margin="14,0,6,0" ToolTip="Scales raw hardware mouse deltas in cursor-locked 3D FPS games (e.g. CS2 fullscreen)"/>
+                                <ComboBox x:Name="FpsScaleCombo" Width="85" SelectedIndex="1" SelectionChanged="FpsScaleCombo_SelectionChanged">
+                                    <ComboBoxItem Content="0.5×" Tag="0.5"/>
+                                    <ComboBoxItem Content="1.0×" Tag="1.0"/>
+                                    <ComboBoxItem Content="1.5×" Tag="1.5"/>
+                                    <ComboBoxItem Content="2.0×" Tag="2.0"/>
+                                    <ComboBoxItem Content="3.0×" Tag="3.0"/>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <Button x:Name="FullscreenHeatmapButton"
+                                    DockPanel.Dock="Right"
+                                    HorizontalAlignment="Right"
+                                    Content="⛶ Fullscreen Heatmap"
+                                    Background="#1F6FEB"
+                                    BorderBrush="#388BFD"
+                                    Click="FullscreenHeatmapButton_Click"/>
+                        </DockPanel>
+
+                        <Border Grid.Row="1" Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="6">
+                            <scottplot:WpfPlot x:Name="HeatmapPlot"/>
+                        </Border>
+
+                        <Border Grid.Row="3" Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="6">
+                            <scottplot:WpfPlot x:Name="FlickPlot"/>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <TabItem Header="Coach Comparison (16:9 Normalized)">
+                    <Grid Margin="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8" VerticalAlignment="Center">
+                            <TextBlock Text="Player A:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#8B949E"/>
+                            <ComboBox x:Name="CompareACombo" Width="210" Margin="0,0,14,0" DisplayMemberPath="AppName" SelectionChanged="CompareCombo_SelectionChanged"/>
+                            <TextBlock Text="Player B:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#8B949E"/>
+                            <ComboBox x:Name="CompareBCombo" Width="210" Margin="0,0,16,0" DisplayMemberPath="AppName" SelectionChanged="CompareCombo_SelectionChanged"/>
+                            <CheckBox x:Name="CompareNormalize16x9Check"
+                                      Content="Normalize both to 16:9 (1920×1080)"
+                                      Foreground="#E6EDF3"
+                                      IsChecked="True"
+                                      VerticalAlignment="Center"
+                                      Checked="CompareNormalizeCheck_Changed"
+                                      Unchecked="CompareNormalizeCheck_Changed"/>
+                        </StackPanel>
+
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="6">
+                                <scottplot:WpfPlot x:Name="ComparePlotA"/>
+                            </Border>
+                            <Border Grid.Column="2" Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="6">
+                                <scottplot:WpfPlot x:Name="ComparePlotB"/>
+                            </Border>
+                        </Grid>
+                    </Grid>
+                </TabItem>
+            </TabControl>
+        </Grid>
+
+        <!-- Footer Status Bar -->
+        <TextBlock x:Name="FooterText" Grid.Row="2" Text="Database: Ready" FontSize="11" Foreground="#8B949E" Margin="2,8,0,0"/>
+    </Grid>
+</Window>

@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="AimTelemetry.Api/AimTelemetry.Api.csproj" />
+  <Project Path="AimTelemetry.Desktop/AimTelemetry.Desktop.csproj" />
+  <Project Path="AimTelemetry.Shared/AimTelemetry.Shared.csproj" />
+</Solution>
