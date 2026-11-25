@@ -4,6 +4,11 @@ public static class TelemetryConstants
 {
     public const int HeatmapCols = 64;
     public const int HeatmapRows = 36;
+    public const int DisplayBinCols = 128;
+    public const int DisplayBinRows = 72;
+    public const int KnnHeatmapCols = 192;
+    public const int KnnHeatmapRows = 108;
+    public const int DefaultKnnNeighbors = 12;
     public const int BatchFlushIntervalMs = 500;
     public const int ChannelCapacity = 32_768;
 }
@@ -14,6 +19,19 @@ public enum InputEventType
     LeftClick = 1,
     RightClick = 2,
     MiddleClick = 3
+}
+
+public enum HeatmapAlgorithm
+{
+    RawBins = 0,
+    NearestNeighborKnn = 1
+}
+
+public enum TrajectoryColorMode
+{
+    NearestNeighborDensity = 0,
+    TimeProgression = 1,
+    Speed = 2
 }
 
 /// <summary>
@@ -47,3 +65,12 @@ public sealed class SessionRecord
 public readonly record struct HeatmapBin(int GridX, int GridY, int HitCount);
 
 public readonly record struct FlickSample(double ElapsedSeconds, double VelocityPxPerSec);
+
+public readonly record struct MouseTrajectoryPoint(
+    long TimestampUs,
+    double ElapsedSeconds,
+    double NormX,
+    double NormY,
+    InputEventType EventType,
+    int Dx,
+    int Dy);

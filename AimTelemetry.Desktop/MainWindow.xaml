@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:scottplot="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
         Title="Aim &amp; Input Telemetry Suite (.NET 10)"
-        Height="820"
-        Width="1360"
+        Height="860"
+        Width="1380"
         Background="#0F1117"
         Foreground="#E6EDF3"
         WindowStartupLocation="CenterScreen">
@@ -73,7 +73,6 @@
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="RecordButton" Content="● Start Recording" Background="#238636" BorderBrush="#2EA043" Margin="0,0,8,0" Click="RecordButton_Click"/>
-                    <Button x:Name="DemoButton" Content="+ Sample Session" Margin="0,0,8,0" Click="DemoButton_Click"/>
                     <Button x:Name="SyncButton" Content="☁ Sync Selected" Background="#1F6FEB" BorderBrush="#388BFD" Click="SyncButton_Click"/>
                 </StackPanel>
             </Grid>
@@ -137,16 +136,33 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <!-- Projection & Fullscreen Controls -->
+                        <!-- Projection, Algorithm & Fullscreen Controls -->
                         <DockPanel Grid.Row="0" Margin="0,0,0,8">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="Map Scale:" VerticalAlignment="Center" Foreground="#8B949E" Margin="0,0,8,0"/>
-                                <ComboBox x:Name="ProjectionModeCombo" Width="220" SelectedIndex="0" SelectionChanged="ProjectionModeCombo_SelectionChanged">
+                                <TextBlock Text="Map Scale:" VerticalAlignment="Center" Foreground="#8B949E" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="ProjectionModeCombo" Width="210" SelectedIndex="0" SelectionChanged="ProjectionModeCombo_SelectionChanged">
                                     <ComboBoxItem Content="Native Monitor Resolution (Full)"/>
                                     <ComboBoxItem Content="16:9 Normalized (1920×1080)"/>
                                 </ComboBox>
-                                <TextBlock Text="FPS Delta Scale:" VerticalAlignment="Center" Foreground="#8B949E" Margin="14,0,6,0" ToolTip="Scales raw hardware mouse deltas in cursor-locked 3D FPS games (e.g. CS2 fullscreen)"/>
-                                <ComboBox x:Name="FpsScaleCombo" Width="85" SelectedIndex="1" SelectionChanged="FpsScaleCombo_SelectionChanged">
+
+                                <TextBlock Text="Heatmap:" VerticalAlignment="Center" Foreground="#8B949E" Margin="12,0,6,0"/>
+                                <ComboBox x:Name="HeatmapAlgorithmCombo" Width="195" SelectedIndex="1" SelectionChanged="HeatmapAlgorithmCombo_SelectionChanged">
+                                    <ComboBoxItem Content="Click Heatmap (Bins 128×72)"/>
+                                    <ComboBoxItem Content="Mouse Path Heatmap (k-NN)"/>
+                                </ComboBox>
+
+                                <CheckBox x:Name="SmoothHeatmapCheck"
+                                          Content="Smooth"
+                                          Foreground="#E6EDF3"
+                                          IsChecked="False"
+                                          VerticalAlignment="Center"
+                                          Margin="10,0,0,0"
+                                          ToolTip="Toggle bilinear smoothing on heatmap cells (unchecked = sharp crisp bins)"
+                                          Checked="HeatmapSmoothCheck_Changed"
+                                          Unchecked="HeatmapSmoothCheck_Changed"/>
+
+                                <TextBlock Text="FPS Delta Scale:" VerticalAlignment="Center" Foreground="#8B949E" Margin="12,0,6,0" ToolTip="Scales raw hardware mouse deltas in cursor-locked 3D FPS games (e.g. CS2 fullscreen)"/>
+                                <ComboBox x:Name="FpsScaleCombo" Width="76" SelectedIndex="1" SelectionChanged="FpsScaleCombo_SelectionChanged">
                                     <ComboBoxItem Content="0.5×" Tag="0.5"/>
                                     <ComboBoxItem Content="1.0×" Tag="1.0"/>
                                     <ComboBoxItem Content="1.5×" Tag="1.5"/>
@@ -170,6 +186,79 @@
 
                         <Border Grid.Row="3" Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="6">
                             <scottplot:WpfPlot x:Name="FlickPlot"/>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <TabItem Header="Mouse Tracking &amp; Trajectory (k-NN)">
+                    <Grid Margin="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="1.15*"/>
+                            <RowDefinition Height="10"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Trajectory & k-NN Controls -->
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Line Color:" VerticalAlignment="Center" Foreground="#8B949E" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="TrajectoryColorCombo" Width="190" SelectedIndex="0" SelectionChanged="TrajectoryOption_Changed">
+                                    <ComboBoxItem Content="k-NN Density (Heatmap)"/>
+                                    <ComboBoxItem Content="Time Progression (Start → End)"/>
+                                    <ComboBoxItem Content="Movement Speed (px/s)"/>
+                                </ComboBox>
+
+                                <TextBlock Text="k-NN:" VerticalAlignment="Center" Foreground="#8B949E" Margin="12,0,6,0" ToolTip="Number of nearest neighbors (k) used for spatial density &amp; k-NN heatmap"/>
+                                <ComboBox x:Name="KnnNeighborsCombo" Width="76" SelectedIndex="2" SelectionChanged="TrajectoryOption_Changed">
+                                    <ComboBoxItem Content="k = 5" Tag="5"/>
+                                    <ComboBoxItem Content="k = 8" Tag="8"/>
+                                    <ComboBoxItem Content="k = 12" Tag="12"/>
+                                    <ComboBoxItem Content="k = 20" Tag="20"/>
+                                    <ComboBoxItem Content="k = 35" Tag="35"/>
+                                </ComboBox>
+
+                                <CheckBox x:Name="TrajectoryClicksCheck"
+                                          Content="Clicks"
+                                          Foreground="#E6EDF3"
+                                          IsChecked="True"
+                                          VerticalAlignment="Center"
+                                          Margin="12,0,0,0"
+                                          Checked="TrajectoryOption_Changed"
+                                          Unchecked="TrajectoryOption_Changed"/>
+
+                                <CheckBox x:Name="TrajectoryBackdropCheck"
+                                          Content="k-NN Backdrop"
+                                          Foreground="#E6EDF3"
+                                          IsChecked="False"
+                                          VerticalAlignment="Center"
+                                          Margin="10,0,0,0"
+                                          Checked="TrajectoryOption_Changed"
+                                          Unchecked="TrajectoryOption_Changed"/>
+
+                                <TextBlock x:Name="TrajectoryStatsText"
+                                           Text=""
+                                           VerticalAlignment="Center"
+                                           FontSize="11"
+                                           Foreground="#8B949E"
+                                           Margin="14,0,0,0"/>
+                            </StackPanel>
+
+                            <Button x:Name="FullscreenTrackingButton"
+                                    DockPanel.Dock="Right"
+                                    HorizontalAlignment="Right"
+                                    Content="⛶ Fullscreen Path"
+                                    Background="#1F6FEB"
+                                    BorderBrush="#388BFD"
+                                    Click="FullscreenTrackingButton_Click"/>
+                        </DockPanel>
+
+                        <Border Grid.Row="1" Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="6">
+                            <scottplot:WpfPlot x:Name="TrajectoryPlot"/>
+                        </Border>
+
+                        <Border Grid.Row="3" Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="6">
+                            <scottplot:WpfPlot x:Name="PositionKnnHeatmapPlot"/>
                         </Border>
                     </Grid>
                 </TabItem>

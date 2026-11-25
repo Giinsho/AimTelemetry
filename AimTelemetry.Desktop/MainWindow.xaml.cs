@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Controls;
@@ -6,7 +7,6 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using AimTelemetry.Desktop.Engine;
 using AimTelemetry.Shared.Models;
-using ScottPlot;
 
 namespace AimTelemetry.Desktop;
 
@@ -21,12 +21,38 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<SessionRecord> _sessions = [];
 
     private SessionRecord? _activeSession;
-    private int _demoVariantIndex;
 
     private HeatmapProjectionMode SelectedSingleProjectionMode =>
         ProjectionModeCombo.SelectedIndex == 1
             ? HeatmapProjectionMode.Normalized16By9
             : HeatmapProjectionMode.Native;
+
+    private HeatmapAlgorithm SelectedHeatmapAlgorithm =>
+        HeatmapAlgorithmCombo.SelectedIndex == 1
+            ? HeatmapAlgorithm.NearestNeighborKnn
+            : HeatmapAlgorithm.RawBins;
+
+    private TrajectoryColorMode SelectedTrajectoryColorMode =>
+        TrajectoryColorCombo.SelectedIndex switch
+        {
+            1 => TrajectoryColorMode.TimeProgression,
+            2 => TrajectoryColorMode.Speed,
+            _ => TrajectoryColorMode.NearestNeighborDensity
+        };
+
+    private int SelectedKnnNeighbors
+    {
+        get
+        {
+            if (KnnNeighborsCombo?.SelectedItem is ComboBoxItem item &&
+                item.Tag is string raw &&
+                int.TryParse(raw, CultureInfo.InvariantCulture, out var k))
+            {
+                return k;
+            }
+            return TelemetryConstants.DefaultKnnNeighbors;
+        }
+    }
 
     private HeatmapProjectionMode SelectedCompareProjectionMode =>
         CompareNormalize16x9Check.IsChecked == true
@@ -91,12 +117,12 @@ public partial class MainWindow : Window
         if (_rawInput.IsFpsCursorLocked)
         {
             TrackingModeText.Text = "FPS RELATIVE (LOCKED)";
-            TrackingModeText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF0, 0x88, 0x3E));
+            TrackingModeText.Foreground = new SolidColorBrush(Color.FromRgb(0xF0, 0x88, 0x3E));
         }
         else
         {
             TrackingModeText.Text = "2D CURSOR";
-            TrackingModeText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x58, 0xA6, 0xFF));
+            TrackingModeText.Foreground = new SolidColorBrush(Color.FromRgb(0x58, 0xA6, 0xFF));
         }
     }
 
@@ -109,7 +135,7 @@ public partial class MainWindow : Window
 
         if (FpsScaleCombo?.SelectedItem is ComboBoxItem item &&
             item.Tag is string raw &&
-            double.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture, out var scale))
+            double.TryParse(raw, CultureInfo.InvariantCulture, out var scale))
         {
             _rawInput.FpsDeltaScale = scale;
         }
@@ -129,12 +155,15 @@ public partial class MainWindow : Window
 
     private async Task StartRecordingAsync()
     {
+        var screenW = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth));
+        var screenH = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight));
+
         var session = new SessionRecord
         {
             Id = Guid.NewGuid(),
             AppName = "Capturing...",
-            ResolutionW = 1920,
-            ResolutionH = 1080,
+            ResolutionW = screenW,
+            ResolutionH = screenH,
             StartedAt = DateTimeOffset.UtcNow,
             SyncStatus = "Recording"
         };
@@ -145,10 +174,10 @@ public partial class MainWindow : Window
         _rawInput.Start(session.Id);
         _hudTimer.Start();
 
-        StatusDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x3F, 0xB9, 0x50));
+        StatusDot.Fill = new SolidColorBrush(Color.FromRgb(0x3F, 0xB9, 0x50));
         LiveStatusText.Text = "RECORDING — Background Win32 Raw Input active (Fullscreen & Windowed)";
         RecordButton.Content = "■ Stop Recording";
-        RecordButton.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xDA, 0x36, 0x33));
+        RecordButton.Background = new SolidColorBrush(Color.FromRgb(0xDA, 0x36, 0x33));
     }
 
     private async Task StopRecordingAsync()
@@ -169,65 +198,11 @@ public partial class MainWindow : Window
             _activeSession = null;
         }
 
-        StatusDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x6E, 0x76, 0x81));
+        StatusDot.Fill = new SolidColorBrush(Color.FromRgb(0x6E, 0x76, 0x81));
         LiveStatusText.Text = "Idle — Win32 Raw Input Ready (RIDEV_INPUTSINK)";
         RecordButton.Content = "● Start Recording";
-        RecordButton.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x23, 0x86, 0x36));
+        RecordButton.Background = new SolidColorBrush(Color.FromRgb(0x23, 0x86, 0x36));
 
-        await ReloadSessionsAsync();
-    }
-
-    /// <summary>
-    /// Generates realistic synthetic aim-trainer sessions across different monitor aspect ratios
-    /// (2560x1440 16:9, 3440x1440 21:9 ultrawide, 2560x1600 16:10) to test Native vs 16:9 normalization.
-    /// </summary>
-    private async void DemoButton_Click(object sender, RoutedEventArgs e)
-    {
-        var presets = new (string Name, int W, int H)[]
-        {
-            ("KovaaK-QHD-16x9", 2560, 1440),
-            ("KovaaK-Ultrawide-21x9", 3440, 1440),
-            ("KovaaK-16x10", 2560, 1600)
-        };
-        var preset = presets[_demoVariantIndex++ % presets.Length];
-
-        var rng = Random.Shared;
-        var sessionId = Guid.NewGuid();
-        var startedAt = DateTimeOffset.UtcNow.AddSeconds(-30);
-
-        var session = new SessionRecord
-        {
-            Id = sessionId,
-            AppName = preset.Name,
-            ResolutionW = preset.W,
-            ResolutionH = preset.H,
-            StartedAt = startedAt,
-            SyncStatus = "Pending"
-        };
-
-        await _storage.CreateSessionAsync(session);
-
-        var samples = new List<RawInputSample>(1200);
-        for (var i = 0; i < 1200; i++)
-        {
-            var tsUs = i * 25_000L; // 30 seconds at 40Hz synthetic sample rate
-            var isFlickBurst = (i % 40) is >= 0 and <= 5;
-            var dx = isFlickBurst ? rng.Next(-45, 46) : rng.Next(-6, 7);
-            var dy = isFlickBurst ? rng.Next(-25, 26) : rng.Next(-4, 5);
-
-            samples.Add(new RawInputSample(sessionId, tsUs, InputEventType.Move, dx, dy, 0.5, 0.5));
-
-            if (i % 8 == 0)
-            {
-                // Gaussian-like cluster around crosshair center (0.5, 0.5)
-                var nx = Math.Clamp(0.5 + (rng.NextDouble() + rng.NextDouble() - 1.0) * 0.28, 0.0, 1.0);
-                var ny = Math.Clamp(0.5 + (rng.NextDouble() + rng.NextDouble() - 1.0) * 0.24, 0.0, 1.0);
-                samples.Add(new RawInputSample(sessionId, tsUs + 500, InputEventType.LeftClick, 0, 0, nx, ny));
-            }
-        }
-
-        await _storage.FlushBatchAsync(samples);
-        await _storage.FinalizeSessionAsync(sessionId, session.AppName, session.ResolutionW, session.ResolutionH, DateTimeOffset.UtcNow);
         await ReloadSessionsAsync();
     }
 
@@ -259,6 +234,7 @@ public partial class MainWindow : Window
 
     private async Task ReloadSessionsAsync()
     {
+        var previousSelectedId = (SessionsList.SelectedItem as SessionRecord)?.Id;
         var items = await _storage.GetSessionsAsync();
         _sessions.Clear();
         foreach (var s in items)
@@ -266,9 +242,12 @@ public partial class MainWindow : Window
             _sessions.Add(s);
         }
 
-        if (_sessions.Count > 0 && SessionsList.SelectedIndex < 0)
+        if (_sessions.Count > 0)
         {
-            SessionsList.SelectedIndex = 0;
+            var match = previousSelectedId is not null
+                ? _sessions.FirstOrDefault(s => s.Id == previousSelectedId)
+                : null;
+            SessionsList.SelectedItem = match ?? _sessions[0];
         }
     }
 
@@ -285,15 +264,61 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void HeatmapAlgorithmCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded)
+        {
+            await RenderSelectedSessionAsync();
+        }
+    }
+
+    private async void HeatmapSmoothCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (IsLoaded)
+        {
+            await RenderSelectedSessionAsync();
+        }
+    }
+
+    private async void TrajectoryOption_Changed(object sender, RoutedEventArgs e)
+    {
+        if (IsLoaded)
+        {
+            await RenderSelectedSessionAsync();
+        }
+    }
+
     private void FullscreenHeatmapButton_Click(object sender, RoutedEventArgs e)
+    {
+        OpenFullscreenViewer(
+            SelectedHeatmapAlgorithm == HeatmapAlgorithm.NearestNeighborKnn
+                ? FullscreenVisualMode.KnnPositionHeatmap
+                : FullscreenVisualMode.ClickHeatmap);
+    }
+
+    private void FullscreenTrackingButton_Click(object sender, RoutedEventArgs e)
+    {
+        var initialMode = TrajectoryBackdropCheck.IsChecked == true
+            ? FullscreenVisualMode.TrajectoryOverKnnHeatmap
+            : FullscreenVisualMode.MouseTrajectoryLines;
+        OpenFullscreenViewer(initialMode);
+    }
+
+    private void OpenFullscreenViewer(FullscreenVisualMode initialVisualMode)
     {
         if (SessionsList.SelectedItem is not SessionRecord session)
         {
-            MessageBox.Show("Select a session first to open the fullscreen heatmap.", "Fullscreen Heatmap", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("Select a session first to open the fullscreen visualization.", "Fullscreen Viewer", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        var viewer = new FullscreenHeatmapWindow(_storage, session, SelectedSingleProjectionMode)
+        var viewer = new FullscreenHeatmapWindow(
+            _storage,
+            session,
+            SelectedSingleProjectionMode,
+            initialVisualMode,
+            SelectedTrajectoryColorMode,
+            SelectedKnnNeighbors)
         {
             Owner = this
         };
@@ -308,24 +333,110 @@ public partial class MainWindow : Window
         }
 
         var mode = SelectedSingleProjectionMode;
-        var (grid, displayW, displayH) = await _storage.GetProjectedHeatmapGridAsync(session, mode);
-        var flicks = await _storage.GetFlickVelocitySeriesAsync(session.Id);
+        var algorithm = SelectedHeatmapAlgorithm;
+        var kNeighbors = SelectedKnnNeighbors;
+        var colorMode = SelectedTrajectoryColorMode;
+        var showClicks = TrajectoryClicksCheck.IsChecked == true;
+        var showBackdrop = TrajectoryBackdropCheck.IsChecked == true;
+        var smoothHeatmap = SmoothHeatmapCheck.IsChecked == true;
+
+        var (safeSrcW, safeSrcH) = CoordinateNormalizer.SanitizeResolution(session.ResolutionW, session.ResolutionH);
+        var flicksTask = _storage.GetFlickVelocitySeriesAsync(session.Id);
+        var trajectoryTask = _storage.GetMouseTrajectoryAsync(session, mode, maxPoints: 4000);
+        var positionKnnTask = Task.Run(() => _storage.GetNearestNeighborHeatmapGridAsync(
+            session,
+            mode,
+            includeMoves: true,
+            kNeighbors: kNeighbors));
+
+        var flicks = await flicksTask;
+        var (trajectoryPoints, trajW, trajH, totalRawEvents) = await trajectoryTask;
+        var (posKnnGrid, posW, posH, posSamples) = await positionKnnTask;
+
+        double[,] primaryGrid;
+        int displayW;
+        int displayH;
+        string heatmapLabel;
+        string colorBarLabel;
+
+        if (algorithm == HeatmapAlgorithm.NearestNeighborKnn)
+        {
+            // Nearest-neighbor heatmap is computed from the full tracked mouse path
+            primaryGrid = posKnnGrid;
+            displayW = posW;
+            displayH = posH;
+            heatmapLabel = $"Mouse Path Heatmap (k-NN, k={kNeighbors}, {posSamples:N0} positions)";
+            colorBarLabel = "k-NN Path Density";
+        }
+        else
+        {
+            var (binGrid, w, h) = await _storage.GetProjectedHeatmapGridAsync(session, mode);
+            primaryGrid = binGrid;
+            displayW = w;
+            displayH = h;
+            heatmapLabel = $"Click Bins ({session.TotalClicks:N0} clicks)";
+            colorBarLabel = "Click Hits";
+        }
 
         var scaleLabel = mode == HeatmapProjectionMode.Normalized16By9
-            ? $"16:9 Normalized 1920×1080 (from {session.ResolutionW}×{session.ResolutionH})"
+            ? $"16:9 Normalized 1920×1080 (from {safeSrcW}×{safeSrcH})"
             : $"Native {displayW}×{displayH}";
 
-        RenderHeatmap(
+        // Tab 1: Primary Heatmap (k-NN Mouse Path or Click Bins) + Flick Velocity
+        TelemetryChartRenderer.RenderHeatmap(
             HeatmapPlot,
-            grid,
+            primaryGrid,
             displayW,
             displayH,
-            session.ResolutionW,
-            session.ResolutionH,
+            safeSrcW,
+            safeSrcH,
             mode,
-            $"{session.AppName} — {scaleLabel} ({session.TotalClicks} clicks)");
+            $"{session.AppName} — {heatmapLabel} | {scaleLabel}",
+            colorBarLabel,
+            smooth: smoothHeatmap);
 
-        RenderFlickChart(FlickPlot, flicks, $"{session.AppName} — Flick Velocity Over Time (px/sec)");
+        TelemetryChartRenderer.RenderFlickChart(
+            FlickPlot,
+            flicks,
+            $"{session.AppName} — Flick Velocity Over Time (px/sec)");
+
+        // Tab 2: Mouse Tracking Path (Colored Lines) + Mouse Path k-NN Heatmap
+        var pathPx = TelemetryChartRenderer.ComputePathLengthPixels(trajectoryPoints, trajW, trajH);
+        TrajectoryStatsText.Text = $"{totalRawEvents:N0} tracked events  |  Path: {pathPx:N0} px";
+
+        var modeName = colorMode switch
+        {
+            TrajectoryColorMode.TimeProgression => "Colored by Time Progression",
+            TrajectoryColorMode.Speed => "Colored by Movement Speed",
+            _ => $"Colored by k-NN Density (k={kNeighbors})"
+        };
+
+        TelemetryChartRenderer.RenderMouseTrajectory(
+            TrajectoryPlot,
+            trajectoryPoints,
+            trajW,
+            trajH,
+            safeSrcW,
+            safeSrcH,
+            mode,
+            colorMode,
+            kNeighbors,
+            $"{session.AppName} — Mouse Path Over Time ({modeName}) | {scaleLabel}",
+            backdropKnnGrid: showBackdrop ? posKnnGrid : null,
+            showClicks: showClicks,
+            smoothBackdrop: smoothHeatmap);
+
+        TelemetryChartRenderer.RenderHeatmap(
+            PositionKnnHeatmapPlot,
+            posKnnGrid,
+            posW,
+            posH,
+            safeSrcW,
+            safeSrcH,
+            mode,
+            $"{session.AppName} — Mouse Path Heatmap (k-Nearest Neighbor, k={kNeighbors}, {posSamples:N0} positions)",
+            colorBarLabel: "k-NN Path Intensity",
+            smooth: smoothHeatmap);
     }
 
     private async void CompareCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -351,8 +462,16 @@ public partial class MainWindow : Window
             var labelA = mode == HeatmapProjectionMode.Normalized16By9
                 ? $"1920×1080 ← {sessionA.ResolutionW}×{sessionA.ResolutionH}"
                 : $"{wA}×{hA}";
-            RenderHeatmap(ComparePlotA, gridA, wA, hA, sessionA.ResolutionW, sessionA.ResolutionH, mode,
-                $"Player A: {sessionA.AppName} [{labelA}] ({sessionA.TotalClicks} clicks)");
+            TelemetryChartRenderer.RenderHeatmap(
+                ComparePlotA,
+                gridA,
+                wA,
+                hA,
+                sessionA.ResolutionW,
+                sessionA.ResolutionH,
+                mode,
+                $"Player A: {sessionA.AppName} [{labelA}] ({sessionA.TotalClicks} clicks)",
+                "Click Hits");
         }
 
         if (CompareBCombo.SelectedItem is SessionRecord sessionB)
@@ -361,96 +480,37 @@ public partial class MainWindow : Window
             var labelB = mode == HeatmapProjectionMode.Normalized16By9
                 ? $"1920×1080 ← {sessionB.ResolutionW}×{sessionB.ResolutionH}"
                 : $"{wB}×{hB}";
-            RenderHeatmap(ComparePlotB, gridB, wB, hB, sessionB.ResolutionW, sessionB.ResolutionH, mode,
-                $"Player B: {sessionB.AppName} [{labelB}] ({sessionB.TotalClicks} clicks)");
+            TelemetryChartRenderer.RenderHeatmap(
+                ComparePlotB,
+                gridB,
+                wB,
+                hB,
+                sessionB.ResolutionW,
+                sessionB.ResolutionH,
+                mode,
+                $"Player B: {sessionB.AppName} [{labelB}] ({sessionB.TotalClicks} clicks)",
+                "Click Hits");
         }
     }
 
     private void InitializeEmptyCharts()
     {
         var empty = new double[TelemetryConstants.HeatmapRows, TelemetryConstants.HeatmapCols];
-        RenderHeatmap(HeatmapPlot, empty, 1920, 1080, 1920, 1080, HeatmapProjectionMode.Native, "Click Heatmap (Select or Record a Session)");
-        RenderFlickChart(FlickPlot, [], "Flick Velocity Time-Series (px/sec)");
-        RenderHeatmap(ComparePlotA, empty, 1920, 1080, 1920, 1080, HeatmapProjectionMode.Normalized16By9, "Player A Heatmap (16:9 Normalized 1920×1080)");
-        RenderHeatmap(ComparePlotB, empty, 1920, 1080, 1920, 1080, HeatmapProjectionMode.Normalized16By9, "Player B Heatmap (16:9 Normalized 1920×1080)");
-    }
-
-    private static void RenderHeatmap(
-        ScottPlot.WPF.WpfPlot control,
-        double[,] data,
-        int displayW,
-        int displayH,
-        int srcW,
-        int srcH,
-        HeatmapProjectionMode mode,
-        string title)
-    {
-        control.Plot.Clear();
-        foreach (var colorBar in control.Plot.Axes.GetPanels().OfType<ScottPlot.Panels.ColorBar>().ToList())
-        {
-            control.Plot.Axes.Remove(colorBar);
-        }
-
-        ApplyDarkTheme(control.Plot);
-
-        var hm = control.Plot.Add.Heatmap(data);
-        hm.Colormap = new ScottPlot.Colormaps.Turbo();
-        hm.Smooth = true;
-        hm.Extent = new CoordinateRect(0, displayW, 0, displayH);
-
-        // Highlight active monitor frame when projecting a non-16:9 screen into 1920x1080
-        if (mode == HeatmapProjectionMode.Normalized16By9 &&
-            srcW > 0 && srcH > 0 &&
-            Math.Abs(((double)srcW / srcH) - (16.0 / 9.0)) > 0.02)
-        {
-            var (left, right, top, bottom) = CoordinateNormalizer.Get16By9ActiveBounds(srcW, srcH);
-            var rect = control.Plot.Add.Rectangle(left, right, displayH - bottom, displayH - top);
-            rect.FillColor = ScottPlot.Colors.Transparent;
-            rect.LineColor = ScottPlot.Color.FromHex("#58A6FF");
-            rect.LineWidth = 1.5f;
-            rect.LinePattern = LinePattern.Dashed;
-        }
-
-        control.Plot.Add.ColorBar(hm);
-        control.Plot.Title(title);
-        control.Plot.XLabel($"Screen X (0 – {displayW} px)");
-        control.Plot.YLabel($"Screen Y (0 – {displayH} px)");
-        control.Plot.Axes.SetLimits(0, displayW, 0, displayH);
-        control.Refresh();
-    }
-
-    private static void RenderFlickChart(ScottPlot.WPF.WpfPlot control, List<FlickSample> samples, string title)
-    {
-        control.Plot.Clear();
-        foreach (var colorBar in control.Plot.Axes.GetPanels().OfType<ScottPlot.Panels.ColorBar>().ToList())
-        {
-            control.Plot.Axes.Remove(colorBar);
-        }
-
-        ApplyDarkTheme(control.Plot);
-
-        if (samples.Count > 0)
-        {
-            var xs = samples.Select(s => s.ElapsedSeconds).ToArray();
-            var ys = samples.Select(s => s.VelocityPxPerSec).ToArray();
-            var scatter = control.Plot.Add.Scatter(xs, ys);
-            scatter.Color = ScottPlot.Color.FromHex("#58A6FF");
-            scatter.LineWidth = 2;
-            scatter.MarkerSize = 3;
-        }
-
-        control.Plot.Title(title);
-        control.Plot.XLabel("Elapsed Time (sec)");
-        control.Plot.YLabel("Flick Speed (px/sec)");
-        control.Plot.Axes.AutoScale();
-        control.Refresh();
-    }
-
-    private static void ApplyDarkTheme(Plot plot)
-    {
-        plot.FigureBackground.Color = ScottPlot.Color.FromHex("#0D1117");
-        plot.DataBackground.Color = ScottPlot.Color.FromHex("#161B22");
-        plot.Axes.Color(ScottPlot.Color.FromHex("#8B949E"));
-        plot.Grid.MajorLineColor = ScottPlot.Color.FromHex("#21262D");
+        TelemetryChartRenderer.RenderHeatmap(HeatmapPlot, empty, 1920, 1080, 1920, 1080, HeatmapProjectionMode.Native, "Click Heatmap (Select or Record a Session)", "Density");
+        TelemetryChartRenderer.RenderFlickChart(FlickPlot, [], "Flick Velocity Time-Series (px/sec)");
+        TelemetryChartRenderer.RenderMouseTrajectory(
+            TrajectoryPlot,
+            [],
+            1920,
+            1080,
+            1920,
+            1080,
+            HeatmapProjectionMode.Native,
+            TrajectoryColorMode.NearestNeighborDensity,
+            TelemetryConstants.DefaultKnnNeighbors,
+            "Mouse Path Over Time (Record a Session to View Trajectory Lines)");
+        TelemetryChartRenderer.RenderHeatmap(PositionKnnHeatmapPlot, empty, 1920, 1080, 1920, 1080, HeatmapProjectionMode.Native, "Mouse Position Heatmap (k-Nearest Neighbor)", "k-NN Intensity");
+        TelemetryChartRenderer.RenderHeatmap(ComparePlotA, empty, 1920, 1080, 1920, 1080, HeatmapProjectionMode.Normalized16By9, "Player A Heatmap (16:9 Normalized 1920×1080)", "Click Hits");
+        TelemetryChartRenderer.RenderHeatmap(ComparePlotB, empty, 1920, 1080, 1920, 1080, HeatmapProjectionMode.Normalized16By9, "Player B Heatmap (16:9 Normalized 1920×1080)", "Click Hits");
     }
 }

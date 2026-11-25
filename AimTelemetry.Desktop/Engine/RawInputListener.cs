@@ -7,7 +7,9 @@ using System.Windows.Threading;
 using AimTelemetry.Shared.Models;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.UI.Input;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace AimTelemetry.Desktop.Engine;
 
@@ -43,14 +45,27 @@ public sealed class RawInputListener : IDisposable
     private long _sessionStartTimestamp;
     private volatile bool _isRecording;
 
-    // Foreground window tracking (ignoring our own app so Alt-Tabbing to click Stop preserves the game name/resolution)
+    private static readonly HashSet<string> TransientShellProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ShellExperienceHost",
+        "StartMenuExperienceHost",
+        "SearchHost",
+        "SearchApp",
+        "TextInputHost",
+        "LockApp",
+        "ApplicationFrameHost"
+    };
+
+    // Foreground window tracking (ignoring our own app and 0px/minimized/taskbar windows so fullscreen switches never corrupt bounds)
     private IntPtr _lastHwnd;
     private string _lastAppName = "Desktop";
-    private int _lastWidth = 1920;
-    private int _lastHeight = 1080;
+    private System.Drawing.Point _lastClientOrigin;
+    private int _lastWidth = CoordinateNormalizer.CanonicalWidth;
+    private int _lastHeight = CoordinateNormalizer.CanonicalHeight;
     private string _sessionGameName = "Desktop";
-    private int _sessionGameWidth = 1920;
-    private int _sessionGameHeight = 1080;
+    private int _sessionGameWidth = CoordinateNormalizer.CanonicalWidth;
+    private int _sessionGameHeight = CoordinateNormalizer.CanonicalHeight;
+    private bool _hasCapturedNonDesktopGame;
     private long _lastForegroundCheckTimestamp;
 
     // FPS Cursor-Lock auto-detection & Virtual Aim Reticle state
@@ -113,9 +128,15 @@ public sealed class RawInputListener : IDisposable
         _isFpsCursorLocked = false;
         _virtualOffsetX = 0;
         _virtualOffsetY = 0;
+        var (primaryOrigin, primaryW, primaryH) = GetPrimaryMonitorBounds();
+        _lastHwnd = IntPtr.Zero;
+        _lastClientOrigin = primaryOrigin;
+        _lastWidth = primaryW;
+        _lastHeight = primaryH;
         _sessionGameName = "Desktop";
-        _sessionGameWidth = 1920;
-        _sessionGameHeight = 1080;
+        _sessionGameWidth = primaryW;
+        _sessionGameHeight = primaryH;
+        _hasCapturedNonDesktopGame = false;
 
         EnsurePumpThreadRunning();
 
@@ -283,13 +304,47 @@ public sealed class RawInputListener : IDisposable
                 RefreshForegroundMetadata(out _, out _, out _);
             }
 
-            if (dx != 0 || dy != 0)
+            if (isAbsolute)
+            {
+                if (PInvoke.GetCursorPos(out var absCursor) &&
+                    (absCursor.X != _prevCursorX || absCursor.Y != _prevCursorY))
+                {
+                    dx = absCursor.X - _prevCursorX;
+                    dy = absCursor.Y - _prevCursorY;
+                    _prevCursorX = absCursor.X;
+                    _prevCursorY = absCursor.Y;
+                    _lastMoveTimestamp = nowTs;
+
+                    var (absNormX, absNormY) = GetNormalizedFromScreenPoint(
+                        absCursor.X,
+                        absCursor.Y,
+                        _lastClientOrigin,
+                        _lastWidth,
+                        _lastHeight);
+
+                    _writer.TryWrite(new RawInputSample(
+                        _activeSessionId,
+                        timestampUs,
+                        InputEventType.Move,
+                        dx,
+                        dy,
+                        absNormX,
+                        absNormY));
+                    Interlocked.Increment(ref _totalEvents);
+                }
+            }
+            else if (dx != 0 || dy != 0)
             {
                 UpdateCursorLockAndVirtualAim(nowTs, dx, dy);
 
                 var (moveNormX, moveNormY) = _isFpsCursorLocked
                     ? GetVirtualNormalizedPosition()
-                    : (0.5, 0.5);
+                    : GetNormalizedFromScreenPoint(
+                        _prevCursorX,
+                        _prevCursorY,
+                        _lastClientOrigin,
+                        _lastWidth,
+                        _lastHeight);
 
                 _writer.TryWrite(new RawInputSample(
                     _activeSessionId,
@@ -419,62 +474,138 @@ public sealed class RawInputListener : IDisposable
         int width,
         int height)
     {
-        if (!PInvoke.GetCursorPos(out var cursor) || width <= 0 || height <= 0)
+        if (!PInvoke.GetCursorPos(out var cursor))
         {
             return (0.5, 0.5);
         }
 
-        var normX = Math.Clamp((double)(cursor.X - clientOrigin.X) / width, 0.0, 1.0);
-        var normY = Math.Clamp((double)(cursor.Y - clientOrigin.Y) / height, 0.0, 1.0);
+        return GetNormalizedFromScreenPoint(cursor.X, cursor.Y, clientOrigin, width, height);
+    }
+
+    private static (double NormX, double NormY) GetNormalizedFromScreenPoint(
+        int screenX,
+        int screenY,
+        System.Drawing.Point clientOrigin,
+        int width,
+        int height)
+    {
+        if (!CoordinateNormalizer.IsValidResolution(width, height))
+        {
+            (clientOrigin, width, height) = GetMonitorBoundsForPoint(new System.Drawing.Point(screenX, screenY));
+        }
+
+        var normX = Math.Clamp((double)(screenX - clientOrigin.X) / width, 0.0, 1.0);
+        var normY = Math.Clamp((double)(screenY - clientOrigin.Y) / height, 0.0, 1.0);
         return (normX, normY);
+    }
+
+    private static (System.Drawing.Point Origin, int Width, int Height) GetPrimaryMonitorBounds()
+    {
+        var w = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSCREEN);
+        var h = PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSCREEN);
+        var (safeW, safeH) = CoordinateNormalizer.SanitizeResolution(w, h);
+        return (new System.Drawing.Point(0, 0), safeW, safeH);
+    }
+
+    private static unsafe (System.Drawing.Point Origin, int Width, int Height) GetMonitorBoundsForWindow(HWND hwnd)
+    {
+        var hMonitor = PInvoke.MonitorFromWindow(hwnd, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
+        return GetMonitorBounds(hMonitor);
+    }
+
+    private static unsafe (System.Drawing.Point Origin, int Width, int Height) GetMonitorBoundsForPoint(System.Drawing.Point pt)
+    {
+        var hMonitor = PInvoke.MonitorFromPoint(pt, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
+        return GetMonitorBounds(hMonitor);
+    }
+
+    private static unsafe (System.Drawing.Point Origin, int Width, int Height) GetMonitorBounds(HMONITOR hMonitor)
+    {
+        if (hMonitor != HMONITOR.Null)
+        {
+            var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+            if (PInvoke.GetMonitorInfo(hMonitor, ref info))
+            {
+                var w = info.rcMonitor.right - info.rcMonitor.left;
+                var h = info.rcMonitor.bottom - info.rcMonitor.top;
+                if (CoordinateNormalizer.IsValidResolution(w, h))
+                {
+                    return (new System.Drawing.Point(info.rcMonitor.left, info.rcMonitor.top), w, h);
+                }
+            }
+        }
+
+        return GetPrimaryMonitorBounds();
     }
 
     private unsafe void RefreshForegroundMetadata(out System.Drawing.Point clientOrigin, out int width, out int height)
     {
-        clientOrigin = default;
+        clientOrigin = _lastClientOrigin;
         width = _lastWidth;
         height = _lastHeight;
 
         var fg = PInvoke.GetForegroundWindow();
-        if (fg == HWND.Null)
+        if (fg == HWND.Null || PInvoke.IsIconic(fg))
         {
+            // No focused window or foreground window is minimized (0px client rect) — keep valid monitor bounds
+            if (PInvoke.GetCursorPos(out var cur))
+            {
+                (clientOrigin, width, height) = GetMonitorBoundsForPoint(cur);
+                _lastClientOrigin = clientOrigin;
+                _lastWidth = width;
+                _lastHeight = height;
+            }
             return;
         }
 
+        var hasValidClientRect = false;
+        var candidateOrigin = _lastClientOrigin;
+        var candidateW = 0;
+        var candidateH = 0;
+
         if (PInvoke.GetClientRect(fg, out var rect))
         {
-            width = Math.Max(1, rect.right - rect.left);
-            height = Math.Max(1, rect.bottom - rect.top);
-            _lastWidth = width;
-            _lastHeight = height;
-
-            var pt = new System.Drawing.Point(rect.left, rect.top);
-            if (PInvoke.ClientToScreen(fg, ref pt))
+            var rawW = rect.right - rect.left;
+            var rawH = rect.bottom - rect.top;
+            if (CoordinateNormalizer.IsValidResolution(rawW, rawH))
             {
-                clientOrigin = pt;
+                var pt = new System.Drawing.Point(rect.left, rect.top);
+                if (PInvoke.ClientToScreen(fg, ref pt))
+                {
+                    hasValidClientRect = true;
+                    candidateOrigin = pt;
+                    candidateW = rawW;
+                    candidateH = rawH;
+                }
             }
         }
 
+        // If the focused window reports a 0px, tiny, or narrow taskbar/overlay rect (common during fullscreen
+        // transitions or Alt-Tab), fall back to the monitor's full pixel bounds instead of clamping to 0px/1px.
+        if (!hasValidClientRect)
+        {
+            (candidateOrigin, candidateW, candidateH) = GetMonitorBoundsForWindow(fg);
+        }
+
+        _lastClientOrigin = candidateOrigin;
+        _lastWidth = candidateW;
+        _lastHeight = candidateH;
+        clientOrigin = candidateOrigin;
+        width = candidateW;
+        height = candidateH;
+
+        uint pid = 0;
+        PInvoke.GetWindowThreadProcessId(fg, &pid);
         var fgPtr = (IntPtr)fg.Value;
         if (fgPtr != _lastHwnd)
         {
             _lastHwnd = fgPtr;
-            uint pid = 0;
-            PInvoke.GetWindowThreadProcessId(fg, &pid);
             if (pid != 0)
             {
                 try
                 {
                     using var proc = Process.GetProcessById((int)pid);
                     _lastAppName = proc.ProcessName;
-
-                    // Preserve the actual game name & resolution instead of overwriting with AimTelemetry on Alt-Tab
-                    if ((int)pid != _selfProcessId)
-                    {
-                        _sessionGameName = _lastAppName;
-                        _sessionGameWidth = width;
-                        _sessionGameHeight = height;
-                    }
                 }
                 catch
                 {
@@ -482,10 +613,34 @@ public sealed class RawInputListener : IDisposable
                 }
             }
         }
-        else if (_lastAppName == _sessionGameName)
+
+        // Ignore our own app and transient Windows shell popups so Alt-Tabbing to click Stop
+        // preserves the actual game/app name and valid pixel resolution.
+        if (pid == 0 || (int)pid == _selfProcessId || TransientShellProcesses.Contains(_lastAppName))
         {
-            _sessionGameWidth = width;
-            _sessionGameHeight = height;
+            return;
+        }
+
+        var isExplorer = string.Equals(_lastAppName, "explorer", StringComparison.OrdinalIgnoreCase);
+
+        // If explorer (e.g. taskbar strip or desktop) momentarily grabs focus after a real game was tracked,
+        // keep the tracked game metadata intact.
+        if (isExplorer && _hasCapturedNonDesktopGame)
+        {
+            return;
+        }
+
+        // Only update the session's recorded app & resolution when we have a real valid window
+        // (or monitor bounds for an exclusive fullscreen game whose client rect momentarily reports 0px).
+        if (hasValidClientRect || !isExplorer)
+        {
+            _sessionGameName = _lastAppName;
+            _sessionGameWidth = candidateW;
+            _sessionGameHeight = candidateH;
+            if (!isExplorer)
+            {
+                _hasCapturedNonDesktopGame = true;
+            }
         }
     }
 

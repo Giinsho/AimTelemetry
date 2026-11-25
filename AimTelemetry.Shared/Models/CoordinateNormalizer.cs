@@ -15,13 +15,41 @@ public enum HeatmapProjectionMode
 }
 
 /// <summary>
-/// Maps normalized [0..1] click coordinates between a session's native monitor resolution
+/// Maps normalized [0..1] coordinates between a session's native monitor resolution
 /// and the canonical 16:9 (1920x1080) comparison space without distorting aspect ratio.
 /// </summary>
 public static class CoordinateNormalizer
 {
     public const int CanonicalWidth = 1920;
     public const int CanonicalHeight = 1080;
+    public const int MinValidWidth = 320;
+    public const int MinValidHeight = 200;
+    public const double MinValidAspectRatio = 0.5;
+    public const double MaxValidAspectRatio = 4.5;
+
+    /// <summary>
+    /// Returns true when the given dimensions represent a usable display/game window rather than
+    /// a minimized (0px/1px), hidden helper, or narrow taskbar/overlay strip.
+    /// </summary>
+    public static bool IsValidResolution(int width, int height)
+    {
+        if (width < MinValidWidth || height < MinValidHeight)
+        {
+            return false;
+        }
+
+        var aspect = (double)width / height;
+        return aspect >= MinValidAspectRatio && aspect <= MaxValidAspectRatio;
+    }
+
+    /// <summary>
+    /// Returns the resolution unchanged if valid; otherwise falls back to canonical 1920x1080
+    /// so degenerate 0px/minimized/taskbar sizes never collapse normalized maps into a narrow line.
+    /// </summary>
+    public static (int Width, int Height) SanitizeResolution(int width, int height) =>
+        IsValidResolution(width, height)
+            ? (width, height)
+            : (CanonicalWidth, CanonicalHeight);
 
     /// <summary>
     /// Projects a native normalized coordinate (normX, normY) captured on (srcWidth x srcHeight)
@@ -33,14 +61,11 @@ public static class CoordinateNormalizer
         int srcWidth,
         int srcHeight)
     {
-        if (srcWidth <= 0 || srcHeight <= 0)
-        {
-            return (Math.Clamp(normX, 0.0, 1.0), Math.Clamp(normY, 0.0, 1.0));
-        }
+        var (safeW, safeH) = SanitizeResolution(srcWidth, srcHeight);
 
-        var scale = Math.Min((double)CanonicalWidth / srcWidth, (double)CanonicalHeight / srcHeight);
-        var scaledW = srcWidth * scale;
-        var scaledH = srcHeight * scale;
+        var scale = Math.Min((double)CanonicalWidth / safeW, (double)CanonicalHeight / safeH);
+        var scaledW = safeW * scale;
+        var scaledH = safeH * scale;
         var offsetX = (CanonicalWidth - scaledW) / 2.0;
         var offsetY = (CanonicalHeight - scaledH) / 2.0;
 
@@ -59,14 +84,11 @@ public static class CoordinateNormalizer
     /// </summary>
     public static (double Left, double Right, double Top, double Bottom) Get16By9ActiveBounds(int srcWidth, int srcHeight)
     {
-        if (srcWidth <= 0 || srcHeight <= 0)
-        {
-            return (0, CanonicalWidth, 0, CanonicalHeight);
-        }
+        var (safeW, safeH) = SanitizeResolution(srcWidth, srcHeight);
 
-        var scale = Math.Min((double)CanonicalWidth / srcWidth, (double)CanonicalHeight / srcHeight);
-        var scaledW = srcWidth * scale;
-        var scaledH = srcHeight * scale;
+        var scale = Math.Min((double)CanonicalWidth / safeW, (double)CanonicalHeight / safeH);
+        var scaledW = safeW * scale;
+        var scaledH = safeH * scale;
         var offsetX = (CanonicalWidth - scaledW) / 2.0;
         var offsetY = (CanonicalHeight - scaledH) / 2.0;
 
